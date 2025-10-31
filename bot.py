@@ -1,8 +1,11 @@
+import asyncio
 from datetime import datetime
 import os
+import threading
 
 from aiogram import Bot, Dispatcher, F, types
 from dotenv import load_dotenv
+from flask import Flask
 import requests
 
 
@@ -23,8 +26,8 @@ bot = Bot(token=TG_KEY)
 dp = Dispatcher()
 
 
+# --- Функция получения погоды (без изменений) ---
 def get_weather():
-    """Получает погоду для Санкт‑Петербурга из OpenWeatherMap"""
     params = {
         "q": "Saint Petersburg",
         "appid": API_KEY,
@@ -34,7 +37,7 @@ def get_weather():
 
     try:
         r = requests.get(
-            "https://api.openweathermap.org/data/2.5/weather",  # ← УБРАНЫ ЛИШНИЕ ПРОБЕЛЫ!
+            "https://api.openweathermap.org/data/2.5/weather",
             params=params,
         )
         r.raise_for_status()
@@ -43,11 +46,8 @@ def get_weather():
         weather_desc = data["weather"][0]["description"]
         temp = data["main"]["temp"]
         humidity = data["main"]["humidity"]
-        pressure = data["main"].get(
-            "pressure", "н/д"
-        )  # ← Исправлено: pressure вместо grnd_level
+        pressure = data["main"].get("pressure", "н/д")
         wind_speed = data["wind"]["speed"]
-
         sunset_timestamp = data["sys"]["sunset"]
         sunset_time = datetime.fromtimestamp(sunset_timestamp).strftime("%H:%M")
 
@@ -65,28 +65,47 @@ def get_weather():
         return f"Ошибка получения погоды: {e}"
 
 
+# --- Хендлеры бота ---
 @dp.message(F.text == "/weather")
 async def cmd_weather(message: types.Message):
-    """Обработчик команды /weather"""
     weather_info = get_weather()
     await message.answer(weather_info)
 
 
 @dp.message(F.text == "/start")
 async def cmd_start(message: types.Message):
-    """Обработчик команды /start"""
     await message.answer(
         "Привет! Я бот, показывающий погоду в Санкт‑Петербурге.\n"
         "Отправьте /weather, чтобы узнать погоду."
     )
 
 
-async def main():
-    """Запуск бота"""
+# --- Фоновая задача для запуска бота ---
+async def start_bot():
+    """Запускает aiogram бота в фоне"""
     await dp.start_polling(bot)
 
 
-if __name__ == "__main__":
-    import asyncio
+# --- Flask-заглушка для Render ---
+app = Flask(__name__)
 
-    asyncio.run(main())
+
+@app.route("/")
+def health_check():
+    return "Bot is running!", 200
+
+
+# --- Запуск всего вместе ---
+def run_flask():
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
+
+
+if __name__ == "__main__":
+    # Запускаем Flask в отдельном потоке
+    flask_thread = threading.Thread(target=run_flask)
+    flask_thread.daemon = True
+    flask_thread.start()
+
+    # Запускаем бота в основном asyncio-цикле
+    asyncio.run(start_bot())
